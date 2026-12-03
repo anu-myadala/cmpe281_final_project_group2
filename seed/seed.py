@@ -113,6 +113,11 @@ PATHS = {
     "AV-12": [(37.3382, -121.8775), (37.3382, -121.8700), (37.3310, -121.8700), (37.3310, -121.8775)],
     "AV-13": [(37.3330, -121.8855), (37.3330, -121.8775), (37.3290, -121.8775), (37.3290, -121.8855)],
 }
+# The seeded history follows the same road routes as the simulated cars (routes.json, real streets from
+# OpenStreetMap); the blocks above stay as the fallback.
+_ROUTES_FILE = Path(__file__).resolve().parent / "routes.json"
+if _ROUTES_FILE.exists():
+    PATHS.update({code: [tuple(p) for p in pts] for code, pts in json.loads(_ROUTES_FILE.read_text())["routes"].items()})
 
 # The two sound-classifier versions are real C4 artifacts (seed/models): 1.1.0 is CLAP zero-shot with text
 # prompts, 1.2.0 a small head trained on CLAP embeddings of the course Smart Car audio dataset. Both were

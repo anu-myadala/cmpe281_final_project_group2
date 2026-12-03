@@ -4,5 +4,5 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /srv/edge
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY agent.py sounds.py simulator.py ./
+COPY agent.py sounds.py simulator.py routes.json ./
 CMD ["python", "simulator.py"]

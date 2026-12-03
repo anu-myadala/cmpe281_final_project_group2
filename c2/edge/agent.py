@@ -52,6 +52,13 @@ PATHS = {
     "AV-12": [(37.3382, -121.8775), (37.3382, -121.8700), (37.3310, -121.8700), (37.3310, -121.8775)],
     "AV-13": [(37.3330, -121.8855), (37.3330, -121.8775), (37.3290, -121.8775), (37.3290, -121.8855)],
 }
+# Each car's own road route (routes.json: closed loops along real streets from OpenStreetMap). A car
+# without one keeps its block from PATHS.
+try:
+    ROUTES = {code: [tuple(p) for p in pts] for code, pts in json.loads(
+        (Path(__file__).resolve().parent / "routes.json").read_text())["routes"].items()}
+except (OSError, ValueError, KeyError):
+    ROUTES = {}
 GAIN_RANGE, THRESHOLD_RANGE = (-12, 24), (0.10, 0.95)
 
 
@@ -101,22 +108,23 @@ def _dist_m(a, b) -> float:
 
 
 class RouteContext:
-    """Speed, drive mode, ignition and position: a car driving its block, or parked (--state parked)."""
+    """Speed, drive mode, ignition and position: a car driving its road route, or parked (--state parked)."""
 
     def __init__(self, vehicle: str, state: str, rng: random.Random) -> None:
-        self.path = PATHS.get(vehicle) or [(SJSU[0] + 0.002, SJSU[1] - 0.002), (SJSU[0] + 0.002, SJSU[1] + 0.002),
-                                           (SJSU[0] - 0.002, SJSU[1] + 0.002), (SJSU[0] - 0.002, SJSU[1] - 0.002)]
+        self.path = ROUTES.get(vehicle) or PATHS.get(vehicle) or [
+            (SJSU[0] + 0.002, SJSU[1] - 0.002), (SJSU[0] + 0.002, SJSU[1] + 0.002),
+            (SJSU[0] - 0.002, SJSU[1] + 0.002), (SJSU[0] - 0.002, SJSU[1] - 0.002)]
+        self.legs = [(self.path[i], self.path[(i + 1) % len(self.path)]) for i in range(len(self.path))]
+        self.lengths = [_dist_m(a, b) for a, b in self.legs]
         self.state = state
         self.rng = rng
-        self.progress = rng.uniform(0, 1500)
+        self.progress = rng.uniform(0, sum(self.lengths))  # each car starts somewhere else on its route
         self.speed = 0.0 if state == "parked" else rng.uniform(20, 35)
         self.last = time.time()
 
     def _point(self) -> tuple:
-        legs = [(self.path[i], self.path[(i + 1) % len(self.path)]) for i in range(len(self.path))]
-        lengths = [_dist_m(a, b) for a, b in legs]
-        s = self.progress % sum(lengths)
-        for (a, b), length in zip(legs, lengths):
+        s = self.progress % sum(self.lengths)
+        for (a, b), length in zip(self.legs, self.lengths):
             if s <= length:
                 f = s / length if length else 0
                 return a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f

@@ -1,14 +1,17 @@
-// VehicleMap: one Leaflet map (OpenStreetMap tiles) with one round marker per car labeled
-// with the car code (green ONLINE, amber OFFLINE, gray no sample; heading arrow while the
-// car moves), one pin per open alert in its severity color, and the trail polyline of the
-// selected car. The view keeps its zoom and center between refreshes unless follow is on.
-import { useEffect, useMemo, useRef } from 'react';
-import { MapContainer, Marker, Polyline, TileLayer, ZoomControl, useMap, CircleMarker, Tooltip as LeafletTooltip } from 'react-leaflet';
+// VehicleMap: one Leaflet map (OpenStreetMap tiles) with one car marker per vehicle, a top-down
+// car pointing in its direction of travel and labeled with the car code (green ONLINE, amber
+// OFFLINE, gray no sample), one pin per open alert in its severity color, and the trail polyline
+// of the selected car. A car glides from its previous sample to its newest one over the 10 s
+// between samples, so it moves continuously instead of jumping. The view keeps its zoom and
+// center between refreshes unless follow is on.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { MapContainer, Marker, Polyline, TileLayer, ZoomControl, useMap, CircleMarker, Tooltip as LeafletTooltip, type MarkerProps } from 'react-leaflet';
 import L, { type LatLngBoundsExpression, type LatLngExpression } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import Box from '@mui/material/Box';
 import type { MapAlert, MapVehicle } from '../api/types';
 import { CONNECTION_COLORS, SEVERITY_COLORS, colors } from '../theme';
+import { STALE_LIVE_MS } from '../api/queries';
 
 export const SJSU: LatLngExpression = [37.3352, -121.8811];
 
@@ -36,19 +39,64 @@ function connectionColor(vehicle: MapVehicle): string {
 function carIcon(vehicle: MapVehicle, selected: boolean): L.DivIcon {
   const color = connectionColor(vehicle);
   const code = vehicle.vehicleId;
-  const short = code.replace(/^AV-/, '');
-  const moving = (vehicle.speedKph ?? 0) > 0 && vehicle.headingDeg !== null;
-  const arrow = moving
-    ? `<path transform="translate(24 24) rotate(${vehicle.headingDeg})" d="M0,-22 L6,-13 L-6,-13 z" fill="${color}" stroke="#fff" stroke-width="1"/>`
-    : '';
-  const ring = selected ? `<circle cx="24" cy="24" r="18" fill="none" stroke="${colors.primary}" stroke-width="2.5"/>` : '';
+  // Top-down car, nose up, turned to the direction of travel (north when the server has no heading yet).
+  const heading = vehicle.headingDeg ?? 0;
+  const ring = selected ? `<circle cx="24" cy="24" r="19" fill="none" stroke="${colors.primary}" stroke-width="2.5"/>` : '';
+  const car = `<g transform="rotate(${heading} 24 24)">
+        <rect x="16.5" y="10" width="15" height="28" rx="6" fill="${color}" stroke="#fff" stroke-width="2"/>
+        <path d="M18.8 17.2 Q24 14.6 29.2 17.2 L28.2 21.2 Q24 19.8 19.8 21.2 Z" fill="#1f2328" opacity=".75"/>
+        <rect x="19.6" y="22.4" width="8.8" height="8" rx="2" fill="#fff" opacity=".28"/>
+        <path d="M19.8 32.2 Q24 33.4 28.2 32.2 L28.8 35 Q24 36.4 19.2 35 Z" fill="#1f2328" opacity=".6"/>
+        <circle cx="19.6" cy="11.8" r="1.2" fill="#fff8c4"/><circle cx="28.4" cy="11.8" r="1.2" fill="#fff8c4"/>
+      </g>`;
   const html = `<svg xmlns="http://www.w3.org/2000/svg" width="110" height="48" viewBox="0 0 110 48" style="overflow:visible">
-      ${ring}${arrow}
-      <circle cx="24" cy="24" r="11" fill="${color}" stroke="#fff" stroke-width="2.5"/>
-      <text x="24" y="27.5" font-size="8" font-weight="700" fill="#fff" text-anchor="middle" font-family="Inter,Helvetica,Arial">${short}</text>
-      <text x="40" y="28" font-size="10.5" font-weight="600" fill="#1f2328" stroke="#fff" stroke-width="3" paint-order="stroke" font-family="Inter,Helvetica,Arial">${code}</text>
+      ${ring}${car}
+      <text x="42" y="28" font-size="10.5" font-weight="600" fill="#1f2328" stroke="#fff" stroke-width="3" paint-order="stroke" font-family="Inter,Helvetica,Arial">${code}</text>
     </svg>`;
   return L.divIcon({ html, className: 'scicp-car-marker', iconSize: [110, 48], iconAnchor: [24, 24] });
+}
+
+/** Above this distance a new sample is a jump (first fix, a tab that slept), not a drive: no glide. */
+const MAX_GLIDE_M = 400;
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/**
+ * A marker that glides to each new position over `durationMs` (one sample interval), so a car on
+ * the map moves continuously between its 10 s telemetry samples. Leaflet moves it with setLatLng;
+ * React never re-renders for the animation.
+ */
+function GlidingMarker({ lat, lon, durationMs, children, ...props }: { lat: number; lon: number; durationMs: number; children?: ReactNode } & Omit<MarkerProps, 'position'>) {
+  const markerRef = useRef<L.Marker | null>(null);
+  const [initial] = useState<[number, number]>([lat, lon]);
+  useEffect(() => {
+    const marker = markerRef.current;
+    if (!marker) return undefined;
+    const from = marker.getLatLng();
+    const to = L.latLng(lat, lon);
+    if (from.equals(to)) return undefined;
+    if (from.distanceTo(to) > MAX_GLIDE_M || prefersReducedMotion()) {
+      marker.setLatLng(to);
+      return undefined;
+    }
+    const start = performance.now();
+    let frame = 0;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / durationMs);
+      marker.setLatLng([from.lat + (to.lat - from.lat) * t, from.lng + (to.lng - from.lng) * t]);
+      if (t < 1) frame = window.requestAnimationFrame(step);
+    };
+    frame = window.requestAnimationFrame(step);
+    // A newer sample (or unmount) stops this glide; the next one starts from where the car is now.
+    return () => window.cancelAnimationFrame(frame);
+  }, [lat, lon, durationMs]);
+  return (
+    <Marker ref={markerRef} position={initial} {...props}>
+      {children}
+    </Marker>
+  );
 }
 
 function pinIcon(alert: MapAlert): L.DivIcon {
@@ -156,9 +204,11 @@ export function VehicleMap({
             </Marker>
           ))}
         {placed.map((vehicle) => (
-          <Marker
+          <GlidingMarker
             key={vehicle.vehicleId}
-            position={[vehicle.lat as number, vehicle.lon as number]}
+            lat={vehicle.lat as number}
+            lon={vehicle.lon as number}
+            durationMs={STALE_LIVE_MS}
             icon={carIcon(vehicle, vehicle.vehicleId === selectedVehicleId)}
             zIndexOffset={vehicle.vehicleId === selectedVehicleId ? 1000 : 100}
             eventHandlers={{ click: () => onSelectVehicle?.(vehicle.vehicleId) }}
@@ -170,7 +220,7 @@ export function VehicleMap({
               {` · ${vehicle.connection ?? 'no sample'}`}
               {vehicle.speedKph !== null ? ` · ${Math.round(vehicle.speedKph)} km/h` : ''}
             </LeafletTooltip>
-          </Marker>
+          </GlidingMarker>
         ))}
       </MapContainer>
       {showLegend && (
@@ -205,7 +255,7 @@ export function VehicleMap({
 function Legend({ color, text }: { color: string; text: string }) {
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-      <Box sx={{ width: 12, height: 12, borderRadius: '50%', bgcolor: color }} /> {text}
+      <Box sx={{ width: 8, height: 13, mx: '2px', borderRadius: '3px', bgcolor: color }} /> {text}
     </Box>
   );
 }
