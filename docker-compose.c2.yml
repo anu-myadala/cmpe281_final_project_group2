@@ -8,7 +8,8 @@
 #
 #   c2      the real C2 (c2/), c2:8002 inside the network; also on 127.0.0.1:8012 for curl and /api/v1/docs
 #   c2-sim  the simulated cars AV-01, AV-10, AV-11, AV-12 (c2/edge): provisioned through C2, telemetry every
-#           10 s over MQTT, a clip every 30-90 s (datasets in c2/edge/datasets, or synthetic sounds)
+#           10 s over MQTT, each car on its own trip plan (c2/edge/trips.json: its route and its alert, one
+#           alert every 90 s across the fleet), background clips every 30-90 s (c2/edge/datasets, or synthetic)
 #   api     C2_BASE_URL -> c2 (C1's VehicleClient: overview cards and device status)
 #   stubs   DEMO_ENABLED=0: the stub generator no longer writes telemetry or device faults (the cars do);
 #           the simulated C4 worker keeps running until Ray's C4 replaces it
@@ -65,6 +66,7 @@ services:
       DATASETS_DIR: /datasets
       SIM_MIN_GAP: ${SIM_MIN_GAP:-30}
       SIM_MAX_GAP: ${SIM_MAX_GAP:-90}
+      SIM_TRIPS: ${SIM_TRIPS:-1}
     volumes:
       - ./c2/edge/datasets:/datasets:ro
     depends_on:

@@ -1,0 +1,25 @@
+{
+  "cycleS": 420,
+  "trips": {
+    "AV-01": {
+      "name": "Commute downtown: a driver leans on the horn at an intersection (SAFETY)",
+      "sounds": [{"at": 60, "class": "honking"}, {"at": 64, "class": "honking"}],
+      "holds": [{"from": 55, "to": 70, "mode": "moving"}]
+    },
+    "AV-10": {
+      "name": "Shuttle run: an ambulance passes with its siren on (EMERGENCY)",
+      "sounds": [{"at": 150, "class": "siren"}],
+      "holds": [{"from": 145, "to": 160, "mode": "moving"}]
+    },
+    "AV-11": {
+      "name": "Parked downtown: someone breaks a window (SECURITY)",
+      "sounds": [{"at": 240, "class": "glass_break"}],
+      "holds": [{"from": 215, "to": 290, "mode": "parked"}]
+    },
+    "AV-12": {
+      "name": "Airport run: a collision at an intersection, then the car pulls over (ACCIDENT)",
+      "sounds": [{"at": 330, "class": "crash"}],
+      "holds": [{"from": 320, "to": 335, "mode": "moving"}, {"from": 335, "to": 395, "mode": "stopped"}]
+    }
+  }
+}

@@ -6,6 +6,12 @@ EdgeAgent per car in its own thread, replaying dataset clips (or synthetic ones)
 telemetry every 10 s. Cars in SIM_CARS move on the map; AV-13 stays offline and AV-14 never
 connects, as in the seed.
 
+Each car follows its trip plan in trips.json (trips.py): its own road route, its own planned
+alert (AV-01 honking -> SAFETY, AV-10 siren -> EMERGENCY, AV-11 parked + glass break -> SECURITY,
+AV-12 crash -> ACCIDENT, then pulls over), with only background clips in between. The cars take
+turns: in the default 7-minute cycle one planned alert every 90 s, starting 1 minute after the
+simulator starts. SIM_TRIPS=0 goes back to a clip of a random class every SIM_MIN_GAP..SIM_MAX_GAP s.
+
 Environment:
   SIM_CARS          tA:AV-01,tB:AV-10,tB:AV-11,tB:AV-12
   C1_BASE_URL       http://api:8000/api/v1    (login)
@@ -14,6 +20,8 @@ Environment:
   SIM_ENGINEER_EMAIL iot@scicp.example   SIM_ENGINEER_PASSWORD Passw0rd!demo
   DATASETS_DIR      /datasets (optional: datasets/<class>/*.wav)
   SIM_MIN_GAP / SIM_MAX_GAP  seconds between clips per car (default 30 / 90)
+  SIM_TRIPS         1 (default): trip plans from trips.json; 0: random classes
+  SIM_TRIPS_FILE    another trips.json (optional)
 """
 from __future__ import annotations
 
@@ -32,6 +40,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent import AgentConfig, EdgeAgent  # noqa: E402
 from sounds import SoundBank  # noqa: E402
+import trips  # noqa: E402
 
 log = logging.getLogger("scicp.sim")
 
@@ -81,13 +90,21 @@ def main() -> None:
     min_gap, max_gap = float(os.environ.get("SIM_MIN_GAP", 30)), float(os.environ.get("SIM_MAX_GAP", 90))
     token = login(c1, os.environ.get("SIM_ENGINEER_EMAIL", "iot@scicp.example"),
                   os.environ.get("SIM_ENGINEER_PASSWORD", "Passw0rd!demo"))
+    plans = trips.load(os.environ.get("SIM_TRIPS_FILE") or None) if os.environ.get("SIM_TRIPS", "1") != "0" \
+        else {"cycleS": 420, "trips": {}}
+    t0 = time.time()                      # one clock for all cars, so they take turns
     agents = []
     for i, (tenant, vehicle) in enumerate(cars):
         result = provision(c2, token, tenant, vehicle)
         cfg = AgentConfig(None, yaml.safe_load(result["agentYaml"]))
         agent = EdgeAgent(cfg, "driving", seed=1000 + i, api_base=c2, mqtt_host=mqtt_host, mqtt_port=mqtt_port)
         bank = SoundBank(datasets, random.Random(2000 + i))
-        threading.Thread(target=agent.run_replay, args=(bank, min_gap, max_gap), daemon=True, name=vehicle).start()
+        plan = plans["trips"].get(vehicle)
+        if plan:
+            threading.Thread(target=agent.run_trip, args=(bank, plan, plans["cycleS"], t0, min_gap, max_gap),
+                             daemon=True, name=vehicle).start()
+        else:
+            threading.Thread(target=agent.run_replay, args=(bank, min_gap, max_gap), daemon=True, name=vehicle).start()
         agents.append(agent)
         log.info("simulated car %s/%s started (credential v%s, sounds from %s)", tenant, vehicle,
                  result["credentialVersion"], datasets or "the synthetic bank")

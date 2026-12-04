@@ -92,3 +92,58 @@ def test_nginx_files_change_only_the_upstreams():
         assert len(ours) == len(base)
         diff = {o for b, o in zip(base, ours) if b != o}
         assert diff == changed, name
+
+
+# -- trip plans ----------------------------------------------------------------------------------------
+import trips  # noqa: E402
+from agent import RouteContext  # noqa: E402
+
+
+def test_every_simulated_car_has_its_own_trip_and_alert():
+    plans = trips.load()
+    assert plans["cycleS"] == 420
+    assert set(plans["trips"]) == {"AV-01", "AV-10", "AV-11", "AV-12"}
+    firsts = {code: {s["class"] for s in p["sounds"]} for code, p in plans["trips"].items()}
+    assert firsts == {"AV-01": {"honking"}, "AV-10": {"siren"}, "AV-11": {"glass_break"}, "AV-12": {"crash"}}
+    times = sorted(p["sounds"][0]["at"] for p in plans["trips"].values())
+    assert times == [60, 150, 240, 330]  # the cars take turns, one alert every 90 s
+
+
+def test_the_plan_fires_each_sound_once_per_cycle():
+    plan = trips.load()["trips"]["AV-01"]
+    fired = []
+    for t in range(0, 2 * 420 + 1):           # two cycles, one loop step per second
+        fired += [(t, c) for c in trips.due(plan, t - 1, t, 420)]
+    assert fired == [(60, "honking"), (64, "honking"), (480, "honking"), (484, "honking")]
+    assert trips.next_sound(plan, 10, 420) == {"class": "honking", "in": 50}
+    assert trips.next_sound(plan, 100, 420) == {"class": "honking", "in": 380}
+
+
+def test_the_rules_see_the_state_the_plan_needs():
+    """glass_break is SECURITY only when PARKED and crash is ACCIDENT only when MOVING (C3 default rules:
+    MOVING means ignition on and over 5 km/h)."""
+    plans = trips.load()["trips"]
+    av11, av12 = plans["AV-11"], plans["AV-12"]
+    assert trips.mode_at(av11, 240, 420) == "parked" and trips.mode_at(av11, 240 + 420, 420) == "parked"
+    assert trips.mode_at(av12, 330, 420) == "moving" and trips.mode_at(av12, 360, 420) == "stopped"
+    assert trips.mode_at(av12, 10, 420) is None
+
+    ctx = RouteContext("AV-11", "driving", random.Random(1))
+    ctx.hold = lambda: "parked"
+    s = ctx.step()
+    assert s["speedKph"] == 0 and s["ignition"] is False
+    ctx.hold = lambda: "stopped"
+    s = ctx.step()
+    assert s["speedKph"] == 0 and s["ignition"] is True
+    ctx.hold = lambda: "moving"
+    assert all(ctx.step()["speedKph"] > 5 for _ in range(200))
+
+
+def test_a_bad_plan_is_refused():
+    import pytest
+    with pytest.raises(ValueError):
+        trips.validate({"sounds": [{"at": 500, "class": "siren"}]}, 420)
+    with pytest.raises(ValueError):
+        trips.validate({"holds": [{"from": 10, "to": 5, "mode": "parked"}]}, 420)
+    with pytest.raises(ValueError):
+        trips.validate({"holds": [{"from": 10, "to": 20, "mode": "flying"}]}, 420)

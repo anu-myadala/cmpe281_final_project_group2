@@ -114,8 +114,10 @@ docker compose up -d --build
 
 The first build takes several minutes (Python wheels, npm install, Vite build), and the C4 worker
 downloads the CLAP weights once (about 600 MB, kept on the volume `c4-hf-cache`). `seed` runs once
-and exits 0; the services wait for it. The simulated cars start sending telemetry at once and a
-clip every 30 to 90 s, so the first live alerts arrive after a minute or two. Then:
+and exits 0; the services wait for it. The simulated cars start sending telemetry at once. Each car
+follows its own trip (`c2/edge/trips.json`): AV-01 honking -> SAFETY 1 minute after the simulator
+starts, AV-10 siren -> EMERGENCY at 2:30, AV-11 parks and a window breaks -> SECURITY at 4:00,
+AV-12 crash -> ACCIDENT at 5:30; the cycle repeats every 7 minutes. Then:
 
 | What | URL |
 |---|---|

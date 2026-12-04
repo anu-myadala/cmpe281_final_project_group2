@@ -85,7 +85,25 @@ Back-end views, all read-only: `bash deploy/show.sh services | tests | audit | m
 | The page does not load on EC2 | use `http://`, not `https://`; port 80 open in the security group; `bash deploy/show.sh services` |
 | The address stopped working after a stop/start of the instance | `cd ~/scicp && bash deploy/ec2-bootstrap.sh` (it rewrites the public host) |
 | "502 Bad Gateway" on sign-in after a restart of the API | `sudo docker compose restart web` |
-| No new alerts | `sudo docker compose logs --tail 5 c2-sim` shows a clip per car every 30 to 90 s; `ls c2/edge/datasets/siren` must list WAV files |
+| No new alerts | `sudo docker compose logs c2-sim | grep -E "trip|planned"` shows each car's trip and its planned sounds; `ls c2/edge/datasets/siren` must list WAV files |
 | Deployment card empty or FAILED | `bash deploy/show.sh models` shows the worker's last lines; the first start downloads the CLAP weights (600 MB) |
 | "Too many failed attempts" for an account you need | it unlocks after 15 minutes, or `bash deploy/reset-demo.sh` |
 | Anything left over from a rehearsal | `bash deploy/reset-demo.sh` |
+
+## E. Final demo: one trip and one alert per car
+
+The simulated cars follow `c2/edge/trips.json`. Every car drives its own road route and raises its
+own alert, in turns, on a 7-minute cycle that starts when `c2-sim` starts (after
+`reset-demo.sh`, about a minute after the stack is up):
+
+| Time in the cycle | Car (tenant) | Trip | Sound | Alert |
+|---|---|---|---|---|
+| 1:00 and 1:04 | AV-01 (Nguyen household) | commute downtown | honking twice | SAFETY (2 honks within 10 s) |
+| 2:30 | AV-10 (Bay Shuttle LLC) | shuttle run | siren | EMERGENCY |
+| 3:35 to 4:50 parked, 4:00 | AV-11 (Bay Shuttle LLC) | parked downtown | glass break | SECURITY (glass break while parked) |
+| 5:30, then stopped until 6:35 | AV-12 (Bay Shuttle LLC) | airport run | crash | ACCIDENT (crash while moving) |
+
+Between the planned sounds the cars send only background clips (traffic, environmental).
+`sudo docker compose logs -f c2-sim | grep -E "trip|planned"` prints each car's trip and the
+seconds to its next planned sound. Activate sound-classifier 1.3.0 (step 8) before recording these
+alerts: the zero-shot 1.1.0 confuses honking and crash more often (F1 0.69 and 0.68).

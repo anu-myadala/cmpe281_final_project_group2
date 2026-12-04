@@ -37,8 +37,10 @@ import numpy as np
 import yaml
 
 try:
+    from . import trips
     from .sounds import RATE, SoundBank, to_wav
 except ImportError:  # run as a script
+    import trips
     from sounds import RATE, SoundBank, to_wav
 
 log = logging.getLogger("scicp.edge")
@@ -121,6 +123,7 @@ class RouteContext:
         self.progress = rng.uniform(0, sum(self.lengths))  # each car starts somewhere else on its route
         self.speed = 0.0 if state == "parked" else rng.uniform(20, 35)
         self.last = time.time()
+        self.hold: Optional[Callable[[], Optional[str]]] = None  # a trip plan: "parked", "stopped" or "moving"
 
     def _point(self) -> tuple:
         s = self.progress % sum(self.lengths)
@@ -134,15 +137,19 @@ class RouteContext:
     def step(self) -> Dict[str, Any]:
         now = time.time()
         dt, self.last = now - self.last, now
-        if self.state == "parked":
+        mode = self.hold() if self.hold else None
+        parked = self.state == "parked" or mode == "parked"
+        if parked or mode == "stopped":
             self.speed = 0.0
         else:
             roll = self.rng.random()
             self.speed = 0.0 if roll < 0.06 else (self.rng.uniform(8, 20) if roll < 0.25
                                                   else min(50.0, max(12.0, self.speed + self.rng.uniform(-6, 6))))
+            if mode == "moving":
+                self.speed = max(self.speed, self.rng.uniform(25, 40))
             self.progress += self.speed / 3.6 * dt
         lat, lon = self._point()
-        return {"speedKph": round(self.speed, 1), "driveMode": "AUTONOMOUS", "ignition": self.state != "parked",
+        return {"speedKph": round(self.speed, 1), "driveMode": "AUTONOMOUS", "ignition": not parked,
                 "location": {"type": "Point", "coordinates": [round(lon, 6), round(lat, 6)]}}
 
 
@@ -408,11 +415,56 @@ class EdgeAgent:
                 log.info("%s: %s simulated fault %s", self.cfg.vehicle, mic, self.faults[mic]["reason"])
             if time.time() >= next_clip and mics:
                 cls, samples, source = bank.pick()
-                device = next((d["deviceId"] for d in self.cfg.mics if d["type"] == "MIC_INTERIOR"), mics[0]) \
-                    if cls == "scream" else next((d["deviceId"] for d in self.cfg.mics if d["type"] == "MIC_EXTERIOR"), mics[0])
+                device = self._mic_for(cls)
                 if device not in self.faults:
                     self.send_clip(device, samples, cls, self.rng.uniform(0.55, 0.9))
                 next_clip = time.time() + self.rng.uniform(min_gap, max_gap)
+
+    def _mic_for(self, cls: str) -> Optional[str]:
+        """The interior microphone hears a scream, the exterior one everything else."""
+        mics = [d["deviceId"] for d in self.cfg.mics]
+        if not mics:
+            return None
+        kind = "MIC_INTERIOR" if cls == "scream" else "MIC_EXTERIOR"
+        return next((d["deviceId"] for d in self.cfg.mics if d["type"] == kind), mics[0])
+
+    def run_trip(self, bank: SoundBank, plan: Dict[str, Any], cycle: float, t0: Optional[float] = None,
+                 min_gap: float = 30, max_gap: float = 90, fault_chance: float = 0.02) -> None:
+        """The simulated car on its trip plan (trips.py): the planned sounds at their second of the cycle,
+        the planned stops, and background clips (traffic, environmental) in between."""
+        self._start_common()
+        t0 = time.time() if t0 is None else t0          # the simulator's start, shared by all cars
+        self.context.hold = lambda: trips.mode_at(plan, time.time() - t0, cycle)
+        mics = [d["deviceId"] for d in self.cfg.mics]
+        nxt = trips.next_sound(plan, time.time() - t0, cycle)
+        log.info("%s: trip \"%s\"%s", self.cfg.vehicle, plan["name"],
+                 f"; next planned sound {nxt['class']} in {nxt['in']} s" if nxt else "")
+        prev = time.time() - t0
+        next_bg = time.time() + self.rng.uniform(5, max_gap)
+        background = list(trips.BACKGROUND)
+        while not self.stop_event.wait(1):
+            t = time.time() - t0
+            for cls in trips.due(plan, prev, t, cycle):
+                device = self._mic_for(cls)
+                if device is None:
+                    continue
+                self.faults.pop(device, None)            # the planned alert must not be lost to a simulated fault
+                _, samples, source = bank.pick(cls)
+                log.info("%s: planned %s at %d s of the trip (%s)", self.cfg.vehicle, cls, t % cycle, source)
+                self.send_clip(device, samples, cls, self.rng.uniform(0.7, 0.95))
+            prev = t
+            if mics and self.rng.random() < fault_chance / 10 and not self.faults:
+                mic = self.rng.choice(mics)
+                self.faults[mic] = {"reason": self.rng.choice(["NO_SIGNAL", "CLIPPING", "LOW_LEVEL"]),
+                                    "until": time.time() + self.rng.uniform(25, 50)}
+                log.info("%s: %s simulated fault %s", self.cfg.vehicle, mic, self.faults[mic]["reason"])
+            if time.time() >= next_bg and mics:
+                cls = self.rng.choices(background, [trips.BACKGROUND[c] for c in background])[0]
+                device = self._mic_for(cls)
+                if device not in self.faults:
+                    _, samples, _ = bank.pick(cls)
+                    self.send_clip(device, samples, cls, self.rng.uniform(0.55, 0.9))
+                next_bg = time.time() + self.rng.uniform(min_gap, max_gap)
 
     def run_mic(self, device: Optional[str] = None) -> None:
         """The live car: microphone -> pre-filter -> 5 s clip -> upload and publish."""

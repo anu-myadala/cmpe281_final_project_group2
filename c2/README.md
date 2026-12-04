@@ -48,7 +48,12 @@ docker compose -f docker-compose.yml -f docker-compose.c3.yml -f docker-compose.
 
 - `c2`: this service, `c2:8002` inside the network, clips on the `clips` volume.
 - `c2-sim`: the simulated cars AV-01, AV-10, AV-11, AV-12. It signs in as the IoT engineer,
-  provisions each car through C2, then sends telemetry every 10 s and a clip every 30-90 s.
+  provisions each car through C2, then sends telemetry every 10 s. Each car follows its trip plan in
+  `c2/edge/trips.json`: its own road route and its own planned alert, in turns, one every 90 s
+  (7-minute cycle from the simulator's start: AV-01 honking -> SAFETY at 1:00, AV-10 siren ->
+  EMERGENCY at 2:30, AV-11 parks and a window breaks -> SECURITY at 4:00, AV-12 crash -> ACCIDENT
+  at 5:30, then it pulls over for a minute). Between them the cars send background clips (traffic,
+  environmental) every 30-90 s. `SIM_TRIPS=0` goes back to random classes.
   Put the course datasets in `c2/edge/datasets/<class>/` (siren, crash, glass_break, scream,
   honking, traffic, environmental); without them it uses synthetic sounds. AV-13 stays offline
   and AV-14 never connects, as in the seed.
