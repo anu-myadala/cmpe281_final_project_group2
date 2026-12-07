@@ -98,7 +98,7 @@ own alert, in turns, on a 7-minute cycle that starts when `c2-sim` starts (after
 
 | Time in the cycle | Car (tenant) | Trip | Sound | Alert |
 |---|---|---|---|---|
-| 1:00 and 1:04 | AV-01 (Nguyen household) | commute downtown | honking twice | SAFETY (2 honks within 10 s) |
+| 1:00, 1:03, 1:06 | AV-01 (Nguyen household) | commute downtown | honking three times | SAFETY (2 honks within 10 s; the third covers a clip the model scores low) |
 | 2:30 | AV-10 (Bay Shuttle LLC) | shuttle run | siren | EMERGENCY |
 | 3:35 to 4:50 parked, 4:00 | AV-11 (Bay Shuttle LLC) | parked downtown | glass break | SECURITY (glass break while parked) |
 | 5:30, then stopped until 6:35 | AV-12 (Bay Shuttle LLC) | airport run | crash | ACCIDENT (crash while moving) |

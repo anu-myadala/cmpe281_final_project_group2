@@ -114,7 +114,7 @@ def test_the_plan_fires_each_sound_once_per_cycle():
     fired = []
     for t in range(0, 2 * 420 + 1):           # two cycles, one loop step per second
         fired += [(t, c) for c in trips.due(plan, t - 1, t, 420)]
-    assert fired == [(60, "honking"), (64, "honking"), (480, "honking"), (484, "honking")]
+    assert fired == [(60, "honking"), (63, "honking"), (66, "honking"), (480, "honking"), (483, "honking"), (486, "honking")]
     assert trips.next_sound(plan, 10, 420) == {"class": "honking", "in": 50}
     assert trips.next_sound(plan, 100, 420) == {"class": "honking", "in": 380}
 

@@ -3,7 +3,7 @@
   "trips": {
     "AV-01": {
       "name": "Commute downtown: a driver leans on the horn at an intersection (SAFETY)",
-      "sounds": [{"at": 60, "class": "honking"}, {"at": 64, "class": "honking"}],
+      "sounds": [{"at": 60, "class": "honking"}, {"at": 63, "class": "honking"}, {"at": 66, "class": "honking"}],
       "holds": [{"from": 55, "to": 70, "mode": "moving"}]
     },
     "AV-10": {
